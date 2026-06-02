@@ -1,0 +1,28 @@
+let
+    來源 = Excel.CurrentWorkbook(){[Name="表格1"]}[Content],
+    已變更類型 = Table.TransformColumnTypes(來源,{{"RUN", Int64.Type}, {"NOTES", type text}, {"MOCVD", type text}}),
+    
+    // 1. 【關鍵核心】在拆分前，先新增一個隱藏欄位，標記這列原本的 MOCVD 到底有沒有關鍵字
+    新增標記 = Table.AddColumn(已變更類型, "Mocvd原本就有", each Text.Contains([MOCVD], "CBrCl3", Comparer.OrdinalIgnoreCase)),
+    
+    // 2. 這時候再安心地把 MOCVD 拆分成多列
+    依分隔符號分割資料行 = Table.ExpandListColumn(Table.TransformColumns(新增標記, {{"MOCVD", Splitter.SplitTextByDelimiter("#(lf)", QuoteStyle.Csv), let itemType = (type nullable text) meta [Serialized.Text = true] in type {itemType}}}), "MOCVD"),
+    
+    // 3. 【完美篩選】
+    最終過濾 = Table.SelectRows(依分隔符號分割資料行, each 
+        let 
+            // 檢查拆分後的這一行 MOCVD 是否包含關鍵字
+            這行Mocvd有 = Text.Contains([MOCVD], "CBrCl3", Comparer.OrdinalIgnoreCase),
+            這行Notes有 = Text.Contains([NOTES], "CBrCl3", Comparer.OrdinalIgnoreCase)
+        in
+            // 情況 A：如果原本的 MOCVD 裡就有關鍵字，那拆分後的這一行也必須有關鍵字才留（精準抓到 2.CBrCl3，淘汰其他兩行）
+            if [Mocvd原本就有] then 這行Mocvd有
+            
+            // 情況 B：如果原本 MOCVD 根本就沒有關鍵字（例如 ttt），那只要 NOTES 有關鍵字就可以留（完美保留第 7 列）
+            else 這行Notes有
+    ),
+    
+    // 4. 把剛剛用來輔助判斷的隱藏欄位刪除，還原乾淨表格
+    移除標記欄位 = Table.RemoveColumns(最終過濾,{"Mocvd原本就有"})
+in
+    移除標記欄位
